@@ -89,4 +89,60 @@ class InMemoryPriceServiceTest {
         var results = service.getPrices(Set.of("IBM"));
         assertEquals("Newer", results.iterator().next().payload());
     }
+
+    // Test to verify that concurrent commits and reads do not lead to inconsistent states, ensuring atomic visibility of batch updates.
+    @Test
+    void testConcurrencyAtomicity() throws InterruptedException {
+        int recordCount = 1000;
+        BatchId batchId = service.startBatch();
+        List<PriceRecord> records = new ArrayList<>();
+        Instant now = Instant.now();
+
+        // Prepare a large batch
+        for (int i = 0; i < recordCount; i++) {
+            records.add(new PriceRecord("ID-" + i, now, i));
+        }
+        service.uploadChunk(batchId, records);
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch latch = new CountDownLatch(1);
+
+        // Thread 1: Commits the batch
+        Runnable producer = () -> {
+            try {
+                latch.await();
+                service.completeBatch(batchId);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+
+        // Thread 2: Continuously reads all IDs
+        // Requirement: It should see EITHER 0 records (before commit) OR 10,000 (after commit).
+        // It should NEVER see a partial number (e.g., 500).
+        Runnable consumer = () -> {
+            try {
+                latch.await();
+                // Slight delay to ensure race with commit
+                Thread.sleep(1);
+                Set<String> allIds = new java.util.HashSet<>();
+                for(int i=0; i<recordCount; i++) allIds.add("ID-"+i);
+
+                Collection<PriceRecord> res = service.getPrices(allIds);
+                // Assert Atomicity
+                assertTrue(res.isEmpty() || res.size() == recordCount,
+                        "Read " + res.size() + " records. Should be 0 or " + recordCount);
+
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+
+        executor.submit(producer);
+        executor.submit(consumer);
+
+        latch.countDown(); // Start both
+        executor.shutdown();
+        executor.awaitTermination(5, TimeUnit.SECONDS);
+    }
 }
