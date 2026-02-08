@@ -1,0 +1,92 @@
+package com.example.priceservice;
+
+import com.example.priceservice.model.BatchId;
+import com.example.priceservice.model.PriceRecord;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class InMemoryPriceServiceTest {
+
+    private InMemoryPriceService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new InMemoryPriceService();
+    }
+
+    // Test to verify the basic flow of starting a batch, uploading data, completing the batch, and retrieving data.
+    @Test
+    void testBasicFlow() {
+        BatchId batchId = service.startBatch();
+        Instant now = Instant.now();
+
+        PriceRecord record1 = new PriceRecord("AAPL", now, 150.0);
+        service.uploadChunk(batchId, List.of(record1));
+        service.completeBatch(batchId);
+
+        var results = service.getPrices(Set.of("AAPL"));
+        assertEquals(1, results.size());
+        assertEquals(150.0, results.iterator().next().payload());
+    }
+
+    // Test to verify that consumers do not see data from incomplete batches.
+    @Test
+    void testIsolation() {
+        BatchId batchId = service.startBatch();
+        service.uploadChunk(batchId, List.of(new PriceRecord("GOOG", Instant.now(), 200.0)));
+
+        // Batch not completed yet
+        var results = service.getPrices(Set.of("GOOG"));
+        assertTrue(results.isEmpty(), "Consumer should not see staged data");
+
+        service.completeBatch(batchId);
+        results = service.getPrices(Set.of("GOOG"));
+        assertEquals(1, results.size());
+    }
+
+    // Test to verify that cancelled batches do not affect the committed state.
+    @Test
+    void testCancellation() {
+        BatchId batchId = service.startBatch();
+        service.uploadChunk(batchId, List.of(new PriceRecord("MSFT", Instant.now(), 300.0)));
+
+        service.cancelBatch(batchId);
+
+        var results = service.getPrices(Set.of("MSFT"));
+        assertTrue(results.isEmpty());
+
+        // Ensure we can't complete a cancelled batch
+        assertThrows(IllegalArgumentException.class, () -> service.completeBatch(batchId));
+    }
+
+
+    // Test to verify that updates respect the asOf time, ensuring that late-arriving data does not overwrite newer data.
+    @Test
+    void testAsOfLogic() {
+        BatchId batch1 = service.startBatch();
+        Instant t1 = Instant.now();
+        Instant t2 = t1.plusSeconds(60);
+
+        // Batch 1 has a newer time
+        service.uploadChunk(batch1, List.of(new PriceRecord("IBM", t2, "Newer")));
+        service.completeBatch(batch1);
+
+        // Batch 2 has an older time (stale data arriving late)
+        BatchId batch2 = service.startBatch();
+        service.uploadChunk(batch2, List.of(new PriceRecord("IBM", t1, "Older")));
+        service.completeBatch(batch2);
+
+        var results = service.getPrices(Set.of("IBM"));
+        assertEquals("Newer", results.iterator().next().payload());
+    }
+}
