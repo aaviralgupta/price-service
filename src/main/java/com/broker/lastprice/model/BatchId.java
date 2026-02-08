@@ -1,4 +1,4 @@
-package com.example.priceservice.model;
+package com.broker.lastprice.model;
 
 import java.util.UUID;
 

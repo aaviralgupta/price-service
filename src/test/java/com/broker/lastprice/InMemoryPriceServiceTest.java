@@ -1,7 +1,7 @@
-package com.example.priceservice;
+package com.broker.lastprice;
 
-import com.example.priceservice.model.BatchId;
-import com.example.priceservice.model.PriceRecord;
+import com.broker.lastprice.model.BatchId;
+import com.broker.lastprice.model.PriceRecord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
