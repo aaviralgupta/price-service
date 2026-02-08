@@ -3,7 +3,6 @@ package com.example.priceservice;
 import com.example.priceservice.model.BatchId;
 import com.example.priceservice.model.PriceRecord;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -144,5 +143,19 @@ class InMemoryPriceServiceTest {
         latch.countDown(); // Start both
         executor.shutdown();
         executor.awaitTermination(5, TimeUnit.SECONDS);
+    }
+
+    // Test to verify that the service rejects chunks that exceed the maximum allowed size, ensuring that large uploads are properly handled.
+    @Test
+    void shouldRejectChunkExceedingMaxSize() {
+        PriceService service = new InMemoryPriceService();
+        BatchId batchId = service.startBatch();
+
+        List<PriceRecord> oversizedChunk = Collections.nCopies(1001,
+                new PriceRecord("TEST", Instant.now(), 1.0));
+
+        assertThrows(IllegalArgumentException.class, () -> {
+            service.uploadChunk(batchId, oversizedChunk);
+        }, "Should throw exception when chunk size > 1000");
     }
 }
